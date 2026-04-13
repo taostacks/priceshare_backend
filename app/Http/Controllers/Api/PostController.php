@@ -8,6 +8,7 @@ use App\Models\PostLike;
 use App\Models\PostVote;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class PostController extends Controller
 {
@@ -35,6 +36,90 @@ class PostController extends Controller
         return response()->json($posts);
     }
 
+    // ─── Aggregated compare endpoint (replaces loading 200 raw posts) ─────────
+    public function compare(Request $request): JsonResponse
+    {
+        $query = DB::table('posts')
+            ->join('users', 'posts.user_id', '=', 'users.id')
+            ->where('posts.is_hidden', false)
+            ->where('users.is_shadow_banned', false)
+            ->select(
+                'posts.product',
+                'posts.category',
+                'posts.state',
+                DB::raw('COUNT(*) as report_count'),
+                DB::raw('MIN(posts.price) as min_price'),
+                DB::raw('MAX(posts.price) as max_price'),
+                DB::raw('ROUND(AVG(posts.price), 2) as avg_price'),
+                DB::raw('MAX(posts.created_at) as latest_report')
+            )
+            ->groupBy('posts.product', 'posts.category', 'posts.state');
+
+        if ($request->filled('search')) {
+            $query->where('posts.product', 'like', '%' . $request->search . '%');
+        }
+        if ($request->filled('state')) {
+            $query->where('posts.state', $request->state);
+        }
+
+        $results = $query->orderByDesc('report_count')->limit(300)->get();
+        return response()->json($results);
+    }
+
+    // ─── Price history for a product ──────────────────────────────────────────
+    public function history(Request $request): JsonResponse
+    {
+        $request->validate(['product' => 'required|string|max:150']);
+
+        $query = Post::with('user:id,name')
+            ->where('product', 'like', '%' . $request->product . '%')
+            ->where('is_hidden', false)
+            ->whereHas('user', fn($q) => $q->where('is_shadow_banned', false))
+            ->select('id', 'product', 'price', 'state', 'market', 'user_id', 'created_at')
+            ->latest()
+            ->limit(60);
+
+        if ($request->filled('state')) {
+            $query->where('state', $request->state);
+        }
+
+        return response()->json($query->get());
+    }
+
+    // ─── Pre-flight price outlier check ───────────────────────────────────────
+    public function priceCheck(Request $request): JsonResponse
+    {
+        $request->validate([
+            'product' => 'required|string|max:150',
+            'state'   => 'required|string',
+            'price'   => 'required|numeric|min:0',
+        ]);
+
+        $avg = Post::where('product', 'like', '%' . $request->product . '%')
+            ->where('state', $request->state)
+            ->where('is_hidden', false)
+            ->avg('price');
+
+        if (!$avg || $avg == 0) {
+            return response()->json(['outlier' => false, 'avg' => null, 'sample_count' => 0]);
+        }
+
+        $count  = Post::where('product', 'like', '%' . $request->product . '%')
+            ->where('state', $request->state)
+            ->where('is_hidden', false)
+            ->count();
+
+        $ratio   = floatval($request->price) / $avg;
+        $outlier = $ratio > 3.0 || $ratio < 0.25;
+
+        return response()->json([
+            'outlier'      => $outlier,
+            'avg'          => round($avg, 2),
+            'ratio'        => round($ratio, 2),
+            'sample_count' => $count,
+        ]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $request->validate([
@@ -51,7 +136,24 @@ class PostController extends Controller
             'image_url'   => 'nullable|url',
             'tags'        => 'nullable|array',
             'tags.*'      => 'integer|exists:tags,id',
+            'force'       => 'nullable|boolean',
         ]);
+
+        // Duplicate guard — same product + market within last 24 hours
+        if (!$request->boolean('force')) {
+            $duplicate = $request->user()->posts()
+                ->where('product', $request->product)
+                ->where('market', $request->market)
+                ->where('created_at', '>=', now()->subHours(24))
+                ->exists();
+
+            if ($duplicate) {
+                return response()->json([
+                    'duplicate' => true,
+                    'message'   => 'You already reported this product at this market in the last 24 hours. Submit again to override.',
+                ], 409);
+            }
+        }
 
         $post = $request->user()->posts()->create($request->only([
             'product', 'price', 'category', 'state', 'market',

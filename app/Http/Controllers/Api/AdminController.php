@@ -11,10 +11,26 @@ use App\Models\Tag;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
 class AdminController extends Controller
 {
+    // ─── Audit Logging Helper ──────────────────────────────────────────────────
+    private function logAudit(string $action, string $targetType, int $targetId, string $targetLabel, ?string $reason = null): void
+    {
+        DB::table('admin_audit_log')->insert([
+            'admin_id'     => auth()->id(),
+            'action'       => $action,
+            'target_type'  => $targetType,
+            'target_id'    => $targetId,
+            'target_label' => $targetLabel,
+            'reason'       => $reason,
+            'created_at'   => now(),
+        ]);
+    }
+
     // ─── Overview Stats ────────────────────────────────────────────────────────
     public function stats(): JsonResponse
     {
@@ -75,24 +91,28 @@ class AdminController extends Controller
             return response()->json(['message' => 'Cannot ban another admin.'], 403);
         }
         $user->update(['is_banned' => true, 'ban_reason' => $request->reason]);
+        $this->logAudit('ban_user', 'user', $user->id, $user->name, $request->reason);
         return response()->json(['message' => "User {$user->name} has been banned.", 'user' => $user]);
     }
 
     public function unbanUser(User $user): JsonResponse
     {
         $user->update(['is_banned' => false, 'ban_reason' => null]);
+        $this->logAudit('unban_user', 'user', $user->id, $user->name);
         return response()->json(['message' => "User {$user->name} has been unbanned.", 'user' => $user]);
     }
 
     public function promoteUser(User $user): JsonResponse
     {
         $user->update(['role' => 'admin']);
+        $this->logAudit('promote_user', 'user', $user->id, $user->name);
         return response()->json(['message' => "{$user->name} is now an admin.", 'user' => $user]);
     }
 
     public function demoteUser(User $user): JsonResponse
     {
         $user->update(['role' => 'user']);
+        $this->logAudit('demote_user', 'user', $user->id, $user->name);
         return response()->json(['message' => "{$user->name} has been demoted to user.", 'user' => $user]);
     }
 
@@ -101,6 +121,7 @@ class AdminController extends Controller
         if ($user->isAdmin()) {
             return response()->json(['message' => 'Cannot delete another admin.'], 403);
         }
+        $this->logAudit('delete_user', 'user', $user->id, $user->name);
         $user->tokens()->delete();
         $user->delete();
         return response()->json(['message' => 'User deleted successfully.']);
@@ -137,12 +158,14 @@ class AdminController extends Controller
             return response()->json(['message' => 'Cannot shadow-ban another admin.'], 403);
         }
         $user->update(['is_shadow_banned' => true]);
+        $this->logAudit('shadow_ban_user', 'user', $user->id, $user->name);
         return response()->json(['message' => "{$user->name}'s posts are now hidden from all feeds.", 'user' => $user]);
     }
 
     public function unshadowBanUser(User $user): JsonResponse
     {
         $user->update(['is_shadow_banned' => false]);
+        $this->logAudit('unshadow_ban_user', 'user', $user->id, $user->name);
         return response()->json(['message' => "{$user->name}'s posts are visible again.", 'user' => $user]);
     }
 
@@ -183,6 +206,7 @@ class AdminController extends Controller
 
     public function deletePost(Post $post): JsonResponse
     {
+        $this->logAudit('delete_post', 'post', $post->id, "{$post->product} ({$post->state})");
         $post->delete();
         return response()->json(['message' => 'Post deleted by admin.']);
     }
@@ -211,12 +235,14 @@ class AdminController extends Controller
     {
         $request->validate(['reason' => 'nullable|string|max:500']);
         $post->update(['is_hidden' => true, 'hide_reason' => $request->reason]);
+        $this->logAudit('hide_post', 'post', $post->id, "{$post->product} ({$post->state})", $request->reason);
         return response()->json(['message' => 'Post hidden from public feed.', 'post' => $post]);
     }
 
     public function unhidePost(Post $post): JsonResponse
     {
         $post->update(['is_hidden' => false, 'hide_reason' => null]);
+        $this->logAudit('unhide_post', 'post', $post->id, "{$post->product} ({$post->state})");
         return response()->json(['message' => 'Post restored to public feed.', 'post' => $post]);
     }
 
@@ -236,6 +262,7 @@ class AdminController extends Controller
 
     public function deleteComment(Comment $comment): JsonResponse
     {
+        $this->logAudit('delete_comment', 'comment', $comment->id, "Comment #{$comment->id}");
         $comment->delete();
         return response()->json(['message' => 'Comment deleted by admin.']);
     }
@@ -357,5 +384,106 @@ class AdminController extends Controller
     {
         $tag->delete();
         return response()->json(['message' => 'Tag deleted.']);
+    }
+
+    // ─── Analytics ─────────────────────────────────────────────────────────────
+    public function analytics(): JsonResponse
+    {
+        $postsPerDay = DB::table('posts')
+            ->select(DB::raw('DATE(created_at) as date'), DB::raw('COUNT(*) as count'))
+            ->where('created_at', '>=', now()->subDays(30))
+            ->groupBy(DB::raw('DATE(created_at)'))
+            ->orderBy('date')
+            ->get();
+
+        $usersPerDay = DB::table('users')
+            ->select(DB::raw('DATE(created_at) as date'), DB::raw('COUNT(*) as count'))
+            ->where('created_at', '>=', now()->subDays(30))
+            ->groupBy(DB::raw('DATE(created_at)'))
+            ->orderBy('date')
+            ->get();
+
+        $topProducts = DB::table('posts')
+            ->select('product', DB::raw('COUNT(*) as count'), DB::raw('ROUND(AVG(price),2) as avg_price'))
+            ->where('is_hidden', false)
+            ->groupBy('product')
+            ->orderByDesc('count')
+            ->limit(10)
+            ->get();
+
+        $postsByState = DB::table('posts')
+            ->select('state', DB::raw('COUNT(*) as count'))
+            ->where('is_hidden', false)
+            ->groupBy('state')
+            ->orderByDesc('count')
+            ->limit(10)
+            ->get();
+
+        $postsByCategory = DB::table('posts')
+            ->select('category', DB::raw('COUNT(*) as count'))
+            ->where('is_hidden', false)
+            ->groupBy('category')
+            ->orderByDesc('count')
+            ->limit(10)
+            ->get();
+
+        return response()->json(compact('postsPerDay', 'usersPerDay', 'topProducts', 'postsByState', 'postsByCategory'));
+    }
+
+    // ─── CSV Export ────────────────────────────────────────────────────────────
+    public function exportPosts(Request $request): Response
+    {
+        $query = Post::with(['user:id,name,email', 'tags:id,name'])
+            ->latest()
+            ->limit(5000);
+
+        if ($request->filled('state'))    $query->where('state', $request->state);
+        if ($request->filled('category')) $query->where('category', $request->category);
+        if ($request->filled('is_hidden')) $query->where('is_hidden', (bool)$request->is_hidden);
+
+        $posts = $query->get();
+
+        $csv  = "ID,Product,Price (₦),Category,State,Market,User Name,User Email,Hidden,Flagged,Tags,Reported At\n";
+        foreach ($posts as $p) {
+            $tags = $p->tags->pluck('name')->join('|');
+            $csv .= implode(',', [
+                $p->id,
+                '"' . str_replace('"', '""', $p->product ?? '') . '"',
+                $p->price,
+                '"' . str_replace('"', '""', $p->category ?? '') . '"',
+                '"' . str_replace('"', '""', $p->state ?? '') . '"',
+                '"' . str_replace('"', '""', $p->market ?? '') . '"',
+                '"' . str_replace('"', '""', $p->user->name ?? '') . '"',
+                '"' . str_replace('"', '""', $p->user->email ?? '') . '"',
+                $p->is_hidden ? 'Yes' : 'No',
+                $p->is_flagged ? 'Yes' : 'No',
+                '"' . $tags . '"',
+                $p->created_at,
+            ]) . "\n";
+        }
+
+        return response($csv, 200, [
+            'Content-Type'        => 'text/csv',
+            'Content-Disposition' => 'attachment; filename="priceshare-posts-' . now()->format('Y-m-d') . '.csv"',
+        ]);
+    }
+
+    // ─── Audit Log ─────────────────────────────────────────────────────────────
+    public function listAuditLog(Request $request): JsonResponse
+    {
+        $query = DB::table('admin_audit_log')
+            ->join('users', 'admin_audit_log.admin_id', '=', 'users.id')
+            ->select(
+                'admin_audit_log.*',
+                'users.name as admin_name',
+                'users.email as admin_email'
+            )
+            ->orderByDesc('admin_audit_log.created_at');
+
+        if ($request->filled('action'))      $query->where('admin_audit_log.action', $request->action);
+        if ($request->filled('target_type')) $query->where('admin_audit_log.target_type', $request->target_type);
+        if ($request->filled('admin_id'))    $query->where('admin_audit_log.admin_id', $request->admin_id);
+
+        return response()->json($query->paginate(30));
     }
 }

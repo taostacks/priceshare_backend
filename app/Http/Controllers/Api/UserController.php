@@ -9,10 +9,25 @@ use Illuminate\Http\Request;
 
 class UserController extends Controller
 {
+    // ─── Compute trust score (% of rated posts with more confirms than denies) ─
+    private function getTrustScore(User $user): ?int
+    {
+        $rated = $user->posts()
+            ->withCount(['confirms', 'denies'])
+            ->get()
+            ->filter(fn($p) => ($p->confirms_count + $p->denies_count) > 0);
+
+        if ($rated->isEmpty()) return null;
+
+        $confirmed = $rated->filter(fn($p) => $p->confirms_count > $p->denies_count)->count();
+        return (int) round(($confirmed / $rated->count()) * 100);
+    }
+
     public function me(Request $request): JsonResponse
     {
         $user = $request->user()->loadCount('posts');
-        return response()->json(['user' => $user]);
+        $trustScore = $this->getTrustScore($user);
+        return response()->json(['user' => array_merge($user->toArray(), ['trust_score' => $trustScore])]);
     }
 
     public function update(Request $request): JsonResponse
@@ -41,7 +56,9 @@ class UserController extends Controller
     public function show(User $user): JsonResponse
     {
         $user->loadCount('posts');
-        return response()->json(['user' => $user->makeHidden(['email', 'phone', 'notification_settings', 'privacy_settings'])]);
+        $trustScore = $this->getTrustScore($user);
+        $data = $user->makeHidden(['email', 'phone', 'notification_settings', 'privacy_settings'])->toArray();
+        return response()->json(['user' => array_merge($data, ['trust_score' => $trustScore])]);
     }
 
     public function posts(Request $request, User $user): JsonResponse

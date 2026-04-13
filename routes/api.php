@@ -17,8 +17,11 @@ Route::prefix('auth')->group(function () {
 });
 
 // ─── Public Posts (read-only) ─────────────────────────────────────────────────
-Route::get('posts',       [PostController::class, 'index']);
-Route::get('posts/{post}', [PostController::class, 'show']);
+Route::get('posts',                [PostController::class, 'index']);
+Route::get('posts/compare',        [PostController::class, 'compare']);   // aggregated compare
+Route::get('posts/history',        [PostController::class, 'history']);   // price history for a product
+Route::get('posts/price-check',    [PostController::class, 'priceCheck']); // outlier check
+Route::get('posts/{post}',         [PostController::class, 'show']);
 Route::get('posts/{post}/comments', [CommentController::class, 'index']);
 
 // ─── Public Alerts & Dashboard ─────────────────────────────────────────────
@@ -40,16 +43,20 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('users/me',        [UserController::class, 'destroy']);
     Route::put('users/me/settings',  [UserController::class, 'updateSettings']);
 
-    // Posts (write)
-    Route::post('posts',            [PostController::class, 'store']);
-    Route::put('posts/{post}',      [PostController::class, 'update']);
-    Route::delete('posts/{post}',   [PostController::class, 'destroy']);
-    Route::post('posts/{post}/like', [PostController::class, 'like']);
-    Route::post('posts/{post}/vote', [PostController::class, 'vote']);
+    // Posts (write) — throttled: 20 posts per minute max
+    Route::middleware('throttle:20,1')->group(function () {
+        Route::post('posts',             [PostController::class, 'store']);
+        Route::put('posts/{post}',       [PostController::class, 'update']);
+        Route::delete('posts/{post}',    [PostController::class, 'destroy']);
+        Route::post('posts/{post}/like', [PostController::class, 'like']);
+        Route::post('posts/{post}/vote', [PostController::class, 'vote']);
+    });
 
-    // Comments (write)
-    Route::post('posts/{post}/comments',             [CommentController::class, 'store']);
-    Route::delete('posts/{post}/comments/{comment}', [CommentController::class, 'destroy']);
+    // Comments (write) — throttled: 30 comments per minute max
+    Route::middleware('throttle:30,1')->group(function () {
+        Route::post('posts/{post}/comments',             [CommentController::class, 'store']);
+        Route::delete('posts/{post}/comments/{comment}', [CommentController::class, 'destroy']);
+    });
 
     // Image Upload
     Route::post('upload/image', [UploadController::class, 'image']);
@@ -110,4 +117,9 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::post('tags',                            [AdminController::class, 'storeTag']);
     Route::put('tags/{tag}',                       [AdminController::class, 'updateTag']);
     Route::delete('tags/{tag}',                    [AdminController::class, 'deleteTag']);
+
+    // Analytics, CSV export, Audit log
+    Route::get('analytics',                        [AdminController::class, 'analytics']);
+    Route::get('posts/export',                     [AdminController::class, 'exportPosts']);
+    Route::get('audit-log',                        [AdminController::class, 'listAuditLog']);
 });
