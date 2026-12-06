@@ -91,6 +91,7 @@ class AdminController extends Controller
             return response()->json(['message' => 'Cannot ban another admin.'], 403);
         }
         $user->update(['is_banned' => true, 'ban_reason' => $request->reason]);
+        $user->tokens()->delete();
         $this->logAudit('ban_user', 'user', $user->id, $user->name, $request->reason);
         return response()->json(['message' => "User {$user->name} has been banned.", 'user' => $user]);
     }

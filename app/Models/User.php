@@ -5,11 +5,12 @@ namespace App\Models;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
-class User extends Authenticatable
+class User extends Authenticatable implements MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
@@ -19,6 +20,7 @@ class User extends Authenticatable
         'state', 'bio', 'occupation', 'gender', 'dob',
         'avatar_url', 'visibility', 'notification_settings',
         'privacy_settings', 'language', 'role', 'is_banned', 'ban_reason', 'is_shadow_banned',
+        'two_factor_enabled', 'two_factor_code', 'two_factor_code_expires_at',
     ];
 
     protected $hidden = ['password', 'remember_token'];
@@ -32,6 +34,8 @@ class User extends Authenticatable
             'privacy_settings' => 'array',
             'is_banned'        => 'boolean',
             'is_shadow_banned' => 'boolean',
+            'two_factor_enabled' => 'boolean',
+            'two_factor_code_expires_at' => 'datetime',
         ];
     }
 

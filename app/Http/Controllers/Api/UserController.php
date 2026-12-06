@@ -55,6 +55,13 @@ class UserController extends Controller
 
     public function show(User $user): JsonResponse
     {
+        $viewer = request()->user();
+        $privacy = $user->privacy_settings ?? [];
+        if (($privacy['showProfile'] ?? true) !== true
+            && (!$viewer || ($viewer->id !== $user->id && !$viewer->isAdmin()))) {
+            return response()->json(['message' => 'This profile is private.'], 403);
+        }
+
         $user->loadCount('posts');
         $trustScore = $this->getTrustScore($user);
         $data = $user->makeHidden(['email', 'phone', 'notification_settings', 'privacy_settings'])->toArray();
@@ -63,6 +70,13 @@ class UserController extends Controller
 
     public function posts(Request $request, User $user): JsonResponse
     {
+        $viewer = $request->user();
+        $privacy = $user->privacy_settings ?? [];
+        if (($privacy['showProfile'] ?? true) !== true
+            && (!$viewer || ($viewer->id !== $user->id && !$viewer->isAdmin()))) {
+            return response()->json(['message' => 'This profile is private.'], 403);
+        }
+
         $posts = $user->posts()
             ->withCount(['likes', 'comments', 'confirms', 'denies'])
             ->where('is_hidden', false)   // respect per-post hide
@@ -85,9 +99,14 @@ class UserController extends Controller
         $request->validate([
             'notification_settings' => 'sometimes|array',
             'privacy_settings'      => 'sometimes|array',
+            'language'              => 'sometimes|string|max:10',
         ]);
 
-        $request->user()->update($request->only(['notification_settings', 'privacy_settings']));
+        $request->user()->update($request->only([
+            'notification_settings',
+            'privacy_settings',
+            'language',
+        ]));
 
         return response()->json(['message' => 'Settings updated.']);
     }

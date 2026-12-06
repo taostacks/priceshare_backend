@@ -9,6 +9,8 @@ use App\Models\PostVote;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Models\PriceAlert;
+use App\Notifications\PriceShareNotification;
 
 class PostController extends Controller
 {
@@ -164,11 +166,43 @@ class PostController extends Controller
             $post->tags()->sync($request->tags);
         }
 
+        $average = Post::where('product', 'like', '%' . $post->product . '%')
+            ->where('state', $post->state)
+            ->where('is_hidden', false)
+            ->avg('price');
+        $sampleCount = Post::where('product', 'like', '%' . $post->product . '%')
+            ->where('state', $post->state)
+            ->where('is_hidden', false)
+            ->count();
+
+        if ($average && $sampleCount >= 3) {
+            $ratio = (float) $post->price / (float) $average;
+            if ($ratio > 3.0 || $ratio < 0.25) {
+                $spikePct = max(0, (int) round(($ratio - 1) * 100));
+                PriceAlert::firstOrCreate([
+                    'product' => $post->product,
+                    'state' => $post->state,
+                    'message' => 'Reported price is unusually far from the state average.',
+                ], [
+                    'spike_pct' => $spikePct,
+                    'is_active' => true,
+                ]);
+                $post->user->notify(new PriceShareNotification(
+                    'Price alert',
+                    "An outlier report was detected for {$post->product} in {$post->state}.",
+                    ['post_id' => $post->id]
+                ));
+            }
+        }
+
         return response()->json($post->load(['user:id,name,avatar_url', 'tags:id,name,color']), 201);
     }
 
     public function show(Post $post): JsonResponse
     {
+        if ($post->is_hidden || $post->user->is_shadow_banned) {
+            return response()->json(['message' => 'Post not found.'], 404);
+        }
         $post->load(['user:id,name,avatar_url,state', 'tags:id,name,color'])
              ->loadCount(['likes', 'comments', 'confirms', 'denies']);
 

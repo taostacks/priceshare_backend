@@ -25,7 +25,9 @@ class AlertController extends Controller
     {
         $state = $request->query('state');
 
-        $postsQuery = Post::query();
+        $postsQuery = Post::query()
+            ->where('is_hidden', false)
+            ->whereHas('user', fn($q) => $q->where('is_shadow_banned', false));
         if ($state) {
             $postsQuery->where('state', $state);
         }
@@ -38,6 +40,8 @@ class AlertController extends Controller
                             ->latest()->take(5)->get();
 
         $topProducts = Post::selectRaw('product, COUNT(*) as report_count, AVG(price) as avg_price')
+            ->where('is_hidden', false)
+            ->whereHas('user', fn($q) => $q->where('is_shadow_banned', false))
             ->when($state, fn($q) => $q->where('state', $state))
             ->groupBy('product')
             ->orderByDesc('report_count')

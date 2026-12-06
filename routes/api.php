@@ -8,13 +8,23 @@ use App\Http\Controllers\Api\CommentController;
 use App\Http\Controllers\Api\PostController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\MessageController;
+use App\Http\Controllers\Api\EscalationController;
 use Illuminate\Support\Facades\Route;
 
 // ─── Public Auth Routes ─────────────────────────────────────────────────────
 Route::prefix('auth')->group(function () {
     Route::post('register', [AuthController::class, 'register']);
     Route::post('login',    [AuthController::class, 'login']);
+    Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
+    Route::post('reset-password', [AuthController::class, 'resetPassword']);
+    Route::post('verify-2fa', [AuthController::class, 'verifyTwoFactor']);
 });
+
+Route::get('auth/verify-email/{id}/{hash}', [AuthController::class, 'verifyEmail'])
+    ->middleware(['signed', 'throttle:6,1'])
+    ->name('verification.verify');
 
 // ─── Public Posts (read-only) ─────────────────────────────────────────────────
 Route::get('posts',                [PostController::class, 'index']);
@@ -31,11 +41,22 @@ Route::get('dashboard', [AlertController::class, 'dashboard']);
 // ─── Protected Routes ─────────────────────────────────────────────────────────
 // NOTE: /users/me MUST be registered before /users/{user} to avoid the wildcard
 // consuming the literal string "me" as a model ID.
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'not-banned'])->group(function () {
 
     // Auth
     Route::post('auth/logout',          [AuthController::class, 'logout']);
     Route::post('auth/change-password', [AuthController::class, 'changePassword']);
+    Route::post('auth/resend-verification', [AuthController::class, 'resendVerification']);
+    Route::post('auth/2fa/enable', [AuthController::class, 'enableTwoFactor']);
+    Route::post('auth/2fa/disable', [AuthController::class, 'disableTwoFactor']);
+    Route::get('notifications', [NotificationController::class, 'index']);
+    Route::post('notifications/{notification}/read', [NotificationController::class, 'read']);
+    Route::post('notifications/read-all', [NotificationController::class, 'readAll']);
+    Route::get('messages/conversations', [MessageController::class, 'conversations']);
+    Route::post('messages/conversations/{user}', [MessageController::class, 'conversation']);
+    Route::get('messages/conversations/{conversation}/messages', [MessageController::class, 'messages']);
+    Route::post('messages/conversations/{conversation}/messages', [MessageController::class, 'send']);
+    Route::post('escalations', [EscalationController::class, 'store']);
 
     // Current User — registered BEFORE the public /users/{user} wildcard
     Route::get('users/me',           [UserController::class, 'me']);
