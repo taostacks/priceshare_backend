@@ -17,6 +17,9 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         $this->call(CategoryTagSeeder::class);
+        if (app()->environment(['local', 'testing'])) {
+            $this->call(DummyDataSeeder::class);
+        }
 
         $adminEmail = env('ADMIN_EMAIL');
         if ($adminEmail) {

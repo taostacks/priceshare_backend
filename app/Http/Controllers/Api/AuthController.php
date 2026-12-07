@@ -30,7 +30,16 @@ class AuthController extends Controller
         $isEmail = filter_var($contact, FILTER_VALIDATE_EMAIL);
 
         if ($isEmail) {
-            if (User::where('email', $contact)->exists()) {
+            $existingUser = User::where('email', $contact)->first();
+            if ($existingUser) {
+                if (! $existingUser->hasVerifiedEmail()) {
+                    $existingUser->sendEmailVerificationNotification();
+
+                    return response()->json([
+                        'message' => 'An account with this email is waiting for verification. We sent a new verification link; check your inbox, then log in.',
+                    ], 409);
+                }
+
                 return response()->json(['message' => 'Email already registered.'], 422);
             }
             $userData = ['email' => $contact];
